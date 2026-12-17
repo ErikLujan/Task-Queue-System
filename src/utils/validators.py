@@ -1,3 +1,5 @@
+"""Validadores de UUID y paginación."""
+
 import re
 import uuid
 

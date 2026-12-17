@@ -1,5 +1,6 @@
+"""Schemas de entrada y salida para autenticación."""
+
 from pydantic import BaseModel, EmailStr, Field, field_validator
-from src.core.security import sanitize_string
 
 
 class RegisterRequest(BaseModel):

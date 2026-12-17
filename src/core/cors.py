@@ -1,3 +1,5 @@
+"""Configuración de CORS según el entorno de ejecución."""
+
 import os
 from src.core.config import settings
 

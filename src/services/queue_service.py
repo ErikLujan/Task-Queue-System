@@ -1,7 +1,10 @@
+"""Servicio de encolado y actualización de estado de jobs."""
+
 import uuid
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from src.core.exceptions import TaskEnqueueError, TaskNotFoundError
 from src.core.logging import get_logger
@@ -27,8 +30,9 @@ PayloadType = EmailTaskPayload | ImageTaskPayload | ReportTaskPayload
 
 async def enqueue_job(db: AsyncSession, job_type: JobType, payload: PayloadType) -> Job:
     """
-    Persiste un job en la base de datos y lo encola en Celery de forma atómica.
-    Si el encolado falla, el job queda en estado PENDING para reintento manual.
+    Persiste un job en la base de datos y lo encola en Celery.
+    Primero commitea el job para que sea visible al worker, luego envía a Celery.
+    Si Celery falla, marca el job como FAILURE.
 
     **Args:**
         db: Sesión activa de SQLAlchemy AsyncSession.
@@ -54,7 +58,8 @@ async def enqueue_job(db: AsyncSession, job_type: JobType, payload: PayloadType)
         payload=payload.model_dump(),
     )
     db.add(job)
-    await db.flush()
+    await db.commit()  # Commit ANTES de enviar a Celery - job visible al worker
+    await db.refresh(job)
 
     try:
         task_name = _TASK_NAME_MAP[job_type]
@@ -65,14 +70,19 @@ async def enqueue_job(db: AsyncSession, job_type: JobType, payload: PayloadType)
             priority=priority,
         )
         job.celery_task_id = celery_task.id
-        await db.commit()
+        await db.commit()  # Commit con celery_task_id
 
         logger.info("job_enqueued", job_id=str(job.id), task_id=celery_task.id)
         return job
 
     except Exception as exc:
-        await db.rollback()
-        logger.error("enqueue_failed", job_type=job_type, error=str(exc))
+        # Si falla Celery, marcar job como FAILURE
+        job.status = JobStatus.FAILURE.value
+        job.error_message = f"Error al encolar en Celery: {exc}"
+        await db.commit()
+        logger.error(
+            "enqueue_failed", job_type=job_type, job_id=str(job.id), error=str(exc)
+        )
         raise TaskEnqueueError(f"No se pudo encolar la tarea: {exc}") from exc
 
 
@@ -128,5 +138,44 @@ async def update_job_status(
         job.error_message = error_message
 
     await db.commit()
+    logger.info("job_status_updated", job_id=str(job_id), new_status=status)
+    return job
+
+
+def update_job_status_sync(
+    db: Session,
+    job_id: uuid.UUID,
+    status: JobStatus,
+    result: dict[str, Any] | None = None,
+    error_message: str | None = None,
+) -> Job:
+    """
+    Versión síncrona de update_job_status para workers Celery.
+
+    **Args:**
+        db: Sesión activa de SQLAlchemy Session (síncrona).
+        job_id: UUID del job a actualizar.
+        status: Nuevo estado del job.
+        result: Diccionario con el resultado si la tarea fue exitosa.
+        error_message: Descripción del error si la tarea falló.
+
+    **Returns:**
+        Instancia del Job con el estado actualizado.
+
+    **Raises:**
+        TaskNotFoundError: Si no existe un job con ese ID.
+    """
+    job = db.get(Job, job_id)
+    if not job:
+        raise TaskNotFoundError(f"Job no encontrado: {job_id}")
+
+    job.status = status
+
+    if result is not None:
+        job.result = result
+    if error_message is not None:
+        job.error_message = error_message
+
+    db.commit()
     logger.info("job_status_updated", job_id=str(job_id), new_status=status)
     return job

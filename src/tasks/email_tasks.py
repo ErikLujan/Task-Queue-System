@@ -1,11 +1,16 @@
-import asyncio
+"""Tarea de email y BaseTask compartida por todas las tareas Celery."""
+
+from __future__ import annotations
+
 import time
 import uuid
+from typing import Any
+
 from celery import Task
 
 from src.workers.celery_app import celery_app
 from src.core.config import settings
-from src.core.database import get_worker_db
+from src.core.database import get_sync_worker_db
 from src.core.logging import get_logger
 from src.core.exceptions import ValidationError
 from src.core.metrics import (
@@ -15,36 +20,36 @@ from src.core.metrics import (
     JOB_RETRIES_TOTAL,
 )
 from src.models.job import JobStatus
+from src.services.queue_service import update_job_status_sync
 
 logger = get_logger(__name__)
 
 _job_start_times: dict[str, float] = {}
 
 
-async def _update_job_state_async(
+def _update_job_state(
     job_id: str,
     status: JobStatus,
-    result: dict | None = None,
+    result: dict[str, Any] | None = None,
     error: str | None = None,
     webhook_url: str | None = None,
     job_type: str | None = None,
 ) -> None:
     """
-    Actualiza el estado de un job en la DB desde el contexto de un worker (versión async).
-    Función auxiliar compartida por todas las tasks.
+    Actualiza el estado de un job en la DB (versión síncrona).
+    Usada por tasks y hooks de Celery. También registra métricas y webhooks
+    cuando el estado es final.
 
     **Args:**
-        job_id: UUID del job a actualizar como string.
-        status: Nuevo estado a asignar al job.
-        result: Resultado de la tarea si fue exitosa.
-        error: Mensaje de error si la tarea falló.
-        webhook_url: URL opcional para notificar el resultado.
-        job_type: Tipo de job para métricas (email, image, report).
+        job_id: UUID del job como string.
+        status: Nuevo estado del job.
+        result: Resultado del job si terminó con éxito.
+        error: Mensaje de error si terminó con fallo.
+        webhook_url: URL a notificar cuando el estado es final.
+        job_type: Tipo de job, usado para etiquetar las métricas.
     """
-    from src.services.queue_service import update_job_status
-
-    async with get_worker_db() as db:
-        await update_job_status(
+    for db in get_sync_worker_db():
+        update_job_status_sync(
             db=db,
             job_id=uuid.UUID(job_id),
             status=status,
@@ -84,32 +89,7 @@ async def _update_job_state_async(
         )
 
 
-def update_job_state(
-    job_id: str,
-    status: JobStatus,
-    result: dict | None = None,
-    error: str | None = None,
-    webhook_url: str | None = None,
-    job_type: str | None = None,
-) -> None:
-    """
-    Wrapper síncrono para update_job_state_async.
-    Usado por hooks de Celery que no soportan async.
-
-    **Args:**
-        job_id: UUID del job a actualizar como string.
-        status: Nuevo estado a asignar al job.
-        result: Resultado de la tarea si fue exitosa.
-        error: Mensaje de error si la tarea falló.
-        webhook_url: URL opcional para notificar el resultado.
-        job_type: Tipo de job para métricas (email, image, report).
-    """
-    asyncio.run(
-        _update_job_state_async(job_id, status, result, error, webhook_url, job_type)
-    )
-
-
-class BaseTask(Task):
+class BaseTask(Task):  # type: ignore[type-arg]  # Task[Any, Any] not subscriptable at runtime
     """
     Clase base para todas las tareas Celery del sistema.
     Centraliza el manejo de reintentos y actualización de estado en DB.
@@ -118,7 +98,14 @@ class BaseTask(Task):
     abstract = True
     max_retries = settings.celery_task_max_retries
 
-    def on_failure(self, exc: Exception, task_id: str, args, kwargs, einfo) -> None:
+    def on_failure(
+        self,
+        exc: Exception,
+        task_id: str,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        einfo: Any,
+    ) -> None:
         """
         Hook ejecutado cuando la tarea falla de forma definitiva.
 
@@ -134,7 +121,7 @@ class BaseTask(Task):
         webhook_url = payload.get("webhook_url")
         job_type = payload.get("job_type")
         if job_id:
-            update_job_state(
+            _update_job_state(
                 job_id,
                 JobStatus.FAILURE,
                 error=str(exc),
@@ -143,7 +130,14 @@ class BaseTask(Task):
             )
         logger.error("task_permanent_failure", tid=task_id, error=str(exc))
 
-    def on_retry(self, exc: Exception, task_id: str, args, kwargs, einfo) -> None:
+    def on_retry(
+        self,
+        exc: Exception,
+        task_id: str,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        einfo: Any,
+    ) -> None:
         """
         Hook ejecutado cada vez que una tarea se reintenta.
 
@@ -157,10 +151,12 @@ class BaseTask(Task):
         job_id = kwargs.get("job_id")
         job_type = kwargs.get("payload", {}).get("job_type")
         if job_id:
-            update_job_state(job_id, JobStatus.RETRYING, job_type=job_type)
+            _update_job_state(job_id, JobStatus.RETRYING, job_type=job_type)
         logger.warning("task_retrying", tid=task_id, error=str(exc))
 
-    def on_success(self, retval, task_id: str, args, kwargs) -> None:
+    def on_success(
+        self, retval: Any, task_id: str, args: tuple[Any, ...], kwargs: dict[str, Any]
+    ) -> None:
         """
         Hook ejecutado cuando la tarea finaliza con éxito.
 
@@ -179,9 +175,11 @@ class BaseTask(Task):
     queue="emails",
     name="src.tasks.email_tasks.send_email",
 )
-async def send_email(self, job_id: str, payload: dict) -> dict:
+def send_email(
+    self: Task[Any, Any], /, job_id: str, payload: dict[str, Any]
+) -> dict[str, Any]:
     """
-    Procesa el envío de un email de forma asíncrona.
+    Procesa el envío de un email de forma síncrona.
     Actualiza el estado del job en DB en cada etapa del procesamiento.
 
     **Args:**
@@ -201,7 +199,7 @@ async def send_email(self, job_id: str, payload: dict) -> dict:
 
     webhook_url = payload.get("webhook_url")
     JOBS_TOTAL.labels(job_type="email").inc()
-    await _update_job_state_async(job_id, JobStatus.RUNNING, job_type="email")
+    _update_job_state(job_id, JobStatus.RUNNING, job_type="email")
 
     try:
         logger.info("sending_email", job_id=job_id, recipient=payload["recipient"])
@@ -212,7 +210,7 @@ async def send_email(self, job_id: str, payload: dict) -> dict:
             "status": "sent",
         }
 
-        await _update_job_state_async(
+        _update_job_state(
             job_id,
             JobStatus.SUCCESS,
             result=result,

@@ -1,3 +1,9 @@
+"""Registro alternativo del beat schedule.
+
+Duplica la configuración activa de `celery_app.py` y no se importa desde la
+aplicación; se conserva por compatibilidad. La fuente de verdad es `celery_app.py`.
+"""
+
 from celery.schedules import crontab
 from src.workers.celery_app import celery_app
 
@@ -10,7 +16,7 @@ def register_beat_schedule() -> None:
     celery_app.conf.beat_schedule = {
         "cleanup-tmp-files-daily": {
             "task": "src.tasks.report_tasks.cleanup_tmp_files",
-            "schedule": crontab(hour=3, minute=0),
+            "schedule": crontab(hour="3", minute="0"),
             "options": {"queue": "reports"},
         },
         "health-check-every-five-minutes": {

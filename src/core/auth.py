@@ -1,9 +1,15 @@
+"""Hashing de contraseñas y emisión/validación de tokens JWT.
+
+Los tokens revocados se guardan en Redis con TTL igual a su expiración.
+"""
+
 import bcrypt as _bcrypt
 import redis
 
 from datetime import datetime, timedelta, timezone
-from typing import Literal
-from jose import JWTError, jwt
+from typing import Any, Literal
+import jwt
+from jwt.exceptions import InvalidTokenError
 
 from src.core.config import settings
 from src.core.exceptions import SecurityError
@@ -101,7 +107,9 @@ def create_token_pair(user_id: str, role: str) -> tuple[str, str]:
     return access_token, refresh_token
 
 
-def decode_token(token: str, expected_type: Literal["access", "refresh"]) -> dict:
+def decode_token(
+    token: str, expected_type: Literal["access", "refresh"]
+) -> dict[str, Any]:
     """
     Valida y decodifica un JWT, verificando firma, expiración y blacklist.
 
@@ -117,7 +125,7 @@ def decode_token(token: str, expected_type: Literal["access", "refresh"]) -> dic
     """
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=[_ALGORITHM])
-    except JWTError as exc:
+    except InvalidTokenError as exc:
         raise SecurityError("Token inválido o expirado.") from exc
 
     if payload.get("type") != expected_type:
@@ -145,12 +153,34 @@ def revoke_token(token: str) -> None:
             options={"verify_exp": False},
         )
         exp = payload.get("exp", 0)
-        ttl = max(0, exp - int(datetime.now(timezone.utc).timestamp()))
+        now = int(datetime.now(timezone.utc).timestamp())
+        ttl = max(0, exp - now)
+        logger.debug(
+            "revoke_token_attempt",
+            user_id=payload.get("sub"),
+            exp=exp,
+            now=now,
+            ttl=ttl,
+        )
         if ttl > 0:
             _redis_client.setex(f"blacklist:{token}", ttl, "1")
-            logger.info("token_revoked", user_id=payload.get("sub"))
-    except JWTError:
-        pass
+            logger.info(
+                "token_revoked",
+                user_id=payload.get("sub"),
+                ttl=ttl,
+                token_prefix=token[:12] + "...",
+            )
+        else:
+            logger.warning(
+                "token_already_expired",
+                user_id=payload.get("sub"),
+                ttl=ttl,
+                token_prefix=token[:12] + "...",
+            )
+    except InvalidTokenError as exc:
+        logger.warning(
+            "revoke_token_invalid", error=str(exc), token_prefix=token[:12] + "..."
+        )
 
 
 def _is_token_blacklisted(token: str) -> bool:
@@ -163,4 +193,15 @@ def _is_token_blacklisted(token: str) -> bool:
     **Returns:**
         True si el token fue revocado, False en caso contrario.
     """
-    return _redis_client.exists(f"blacklist:{token}") == 1
+    try:
+        result = _redis_client.exists(f"blacklist:{token}") == 1
+        if result:
+            logger.warning(
+                "token_blacklisted_hit",
+                token_prefix=token[:12] + "...",
+            )
+        return result
+    except Exception as exc:
+        # Fail-open deliberado: si Redis no responde, no se bloquea la autenticación.
+        logger.error("blacklist_check_failed", error=str(exc))
+        return False

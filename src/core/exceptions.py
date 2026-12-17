@@ -1,3 +1,6 @@
+"""Excepciones de dominio del sistema, independientes de HTTP."""
+
+
 class TaskQueueBaseError(Exception):
     """Excepción base del sistema. Todas las excepciones custom heredan de esta."""
 

@@ -1,3 +1,7 @@
+"""Chequeos de salud de las dependencias (Redis y PostgreSQL)."""
+
+from typing import Any
+
 import redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,12 +12,12 @@ from src.core.logging import get_logger
 logger = get_logger(__name__)
 
 
-def check_redis() -> dict:
+def check_redis() -> dict[str, Any]:
     """
     Verifica la conectividad con Redis haciendo un ping.
 
     **Returns:**
-        Diccionario con el estado y latencia de Redis.
+        Diccionario con `status: "ok"` o `status: "error"` y el detalle del fallo.
     """
     try:
         client = redis.from_url(str(settings.redis_url), socket_connect_timeout=2)
@@ -24,7 +28,7 @@ def check_redis() -> dict:
         return {"status": "error", "detail": str(exc)}
 
 
-async def check_database(db: AsyncSession) -> dict:
+async def check_database(db: AsyncSession) -> dict[str, Any]:
     """
     Verifica la conectividad con la base de datos ejecutando una query mínima.
 
@@ -42,7 +46,7 @@ async def check_database(db: AsyncSession) -> dict:
         return {"status": "error", "detail": str(exc)}
 
 
-async def full_health_report(db: AsyncSession) -> dict:
+async def full_health_report(db: AsyncSession) -> dict[str, Any]:
     """
     Genera un reporte completo del estado de todos los servicios.
 
@@ -50,7 +54,8 @@ async def full_health_report(db: AsyncSession) -> dict:
         db: Sesión activa de SQLAlchemy AsyncSession.
 
     **Returns:**
-        Diccionario con el estado consolidado de Redis y la base de datos.
+        Diccionario con `status: "ok"` si todas las dependencias responden,
+        `status: "degraded"` en caso contrario, y el detalle por servicio.
     """
     report = {
         "redis": check_redis(),

@@ -1,8 +1,11 @@
+"""Operaciones de almacenamiento local: guardar, borrar y limpiar archivos."""
+
 import shutil
+import time
 from pathlib import Path
 
 from src.core.config import settings
-from src.core.exceptions import StorageError
+from src.core.exceptions import SecurityError, StorageError
 from src.core.logging import get_logger
 from src.core.security import secure_filename, validate_file
 
@@ -56,9 +59,9 @@ def delete_file(file_path: Path) -> None:
     ]
 
     if not any(str(resolved).startswith(str(b)) for b in base_dirs):
-        raise __import__(
-            "src.core.exceptions", fromlist=["SecurityError"]
-        ).SecurityError("Intento de eliminar archivo fuera del directorio permitido.")
+        raise SecurityError(
+            "Intento de eliminar archivo fuera del directorio permitido."
+        )
 
     try:
         resolved.unlink(missing_ok=True)
@@ -79,8 +82,6 @@ def cleanup_directory(directory: Path, older_than_hours: int = 24) -> int:
     **Returns:**
         Cantidad de archivos eliminados.
     """
-    import time
-
     cutoff = time.time() - (older_than_hours * 3600)
     deleted = 0
 

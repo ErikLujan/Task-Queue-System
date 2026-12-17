@@ -1,3 +1,5 @@
+"""Envío de notificaciones HTTP (webhooks) al finalizar un job."""
+
 from typing import Any
 
 import httpx

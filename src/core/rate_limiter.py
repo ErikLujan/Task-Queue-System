@@ -1,3 +1,5 @@
+"""Instancia compartida de rate limiting basada en la IP del cliente."""
+
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 

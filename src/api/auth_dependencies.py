@@ -1,3 +1,5 @@
+"""Dependencias de autenticación y autorización para los endpoints HTTP."""
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession

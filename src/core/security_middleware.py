@@ -1,7 +1,10 @@
+"""Middlewares de seguridad: límite de tamaño de request y security headers."""
+
+from typing import Awaitable, Callable
+
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response, JSONResponse
-from typing import Callable, Awaitable
 from src.core.config import settings
 from src.core.logging import get_logger
 
@@ -14,13 +17,23 @@ class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
     Previene ataques de denegación de servicio por payloads excesivamente grandes.
     """
 
-    def __init__(self, app, max_size_bytes: int | None = None):
+    def __init__(self, app: BaseHTTPMiddleware, max_size_bytes: int | None = None):
         super().__init__(app)
         self.max_size_bytes = max_size_bytes or settings.max_file_size_bytes
 
     async def dispatch(
-        self, request: Request, call_next: Callable[[Request], Awaitable]
+        self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
+        """
+        Rechaza con 413 los requests cuyo Content-Length supere el límite.
+
+        **Args:**
+            request: Request HTTP entrante.
+            call_next: Función que pasa el request al siguiente middleware.
+
+        **Returns:**
+            Response original o JSONResponse 413 si el body es demasiado grande.
+        """
         content_length = request.headers.get("content-length")
         if content_length and int(content_length) > self.max_size_bytes:
             logger.warning(
