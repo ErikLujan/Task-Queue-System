@@ -1,3 +1,5 @@
+"""Configuración tipada de la aplicación, cargada desde variables de entorno."""
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field, RedisDsn, PostgresDsn
 
@@ -62,4 +64,4 @@ class Settings(BaseSettings):
         return self.max_file_size_mb * 1024 * 1024
 
 
-settings = Settings()
+settings = Settings()  # type: ignore[call-arg]  # Pydantic reads required fields from .env at runtime

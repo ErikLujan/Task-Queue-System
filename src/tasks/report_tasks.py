@@ -1,24 +1,33 @@
+"""Tareas de generación de reportes y tareas periódicas de mantenimiento."""
+
+from __future__ import annotations
+
 import csv
 from pathlib import Path
+from typing import Any, Callable
+
+from celery import Task
 
 from src.workers.celery_app import celery_app
 from src.core.config import settings
 from src.core.exceptions import ValidationError
 from src.core.metrics import JOBS_TOTAL
 from src.models.job import JobStatus
-from src.tasks.email_tasks import BaseTask, _update_job_state_async
+from src.tasks.email_tasks import BaseTask, _update_job_state
 from src.services.storage_service import cleanup_directory
 from src.services.metrics_service import refresh_job_status_metrics
 from src.utils.file_utils import get_output_path
 from src.core.logging import get_logger
-from src.core.database import get_worker_db
+from src.core.database import get_sync_worker_db
 
 logger = get_logger(__name__)
 
-_REPORT_HANDLERS: dict[str, callable] = {}
+_REPORT_HANDLERS: dict[str, Callable[..., Any]] = {}
 
 
-def _register_report(format_name: str):
+def _register_report(
+    format_name: str,
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """
     Decorador interno para registrar handlers de generación de reportes.
 
@@ -29,7 +38,7 @@ def _register_report(format_name: str):
         Decorador que registra la función en _REPORT_HANDLERS.
     """
 
-    def decorator(fn):
+    def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
         _REPORT_HANDLERS[format_name] = fn
         return fn
 
@@ -37,7 +46,7 @@ def _register_report(format_name: str):
 
 
 @_register_report("csv")
-def _generate_csv(job_id: str, dataset_id: str, filters: dict) -> Path:
+def _generate_csv(job_id: str, dataset_id: str, filters: dict[str, Any]) -> Path:
     """
     Genera un reporte en formato CSV.
 
@@ -62,7 +71,7 @@ def _generate_csv(job_id: str, dataset_id: str, filters: dict) -> Path:
 
 
 @_register_report("pdf")
-def _generate_pdf(job_id: str, dataset_id: str, filters: dict) -> Path:
+def _generate_pdf(job_id: str, dataset_id: str, filters: dict[str, Any]) -> Path:
     """
     Genera un reporte en formato PDF.
 
@@ -80,7 +89,7 @@ def _generate_pdf(job_id: str, dataset_id: str, filters: dict) -> Path:
 
 
 @_register_report("excel")
-def _generate_excel(job_id: str, dataset_id: str, filters: dict) -> Path:
+def _generate_excel(job_id: str, dataset_id: str, filters: dict[str, Any]) -> Path:
     """
     Genera un reporte en formato Excel.
 
@@ -103,9 +112,11 @@ def _generate_excel(job_id: str, dataset_id: str, filters: dict) -> Path:
     queue="reports",
     name="src.tasks.report_tasks.generate_report",
 )
-async def generate_report(self, job_id: str, payload: dict) -> dict:
+def generate_report(
+    self: Task[Any, Any], /, job_id: str, payload: dict[str, Any]
+) -> dict[str, Any]:
     """
-    Genera un reporte en el formato solicitado de forma asíncrona.
+    Genera un reporte en el formato solicitado de forma síncrona.
     Actualiza el estado del job en DB en cada etapa del procesamiento.
 
     **Args:**
@@ -121,7 +132,7 @@ async def generate_report(self, job_id: str, payload: dict) -> dict:
     """
     webhook_url = payload.get("webhook_url")
     JOBS_TOTAL.labels(job_type="report").inc()
-    await _update_job_state_async(job_id, JobStatus.RUNNING, job_type="report")
+    _update_job_state(job_id, JobStatus.RUNNING, job_type="report")
 
     try:
         report_type = payload["report_type"]
@@ -137,7 +148,7 @@ async def generate_report(self, job_id: str, payload: dict) -> dict:
         )
 
         result = {"job_id": job_id, "output_path": str(output_path)}
-        await _update_job_state_async(
+        _update_job_state(
             job_id,
             JobStatus.SUCCESS,
             result=result,
@@ -160,7 +171,7 @@ async def generate_report(self, job_id: str, payload: dict) -> dict:
     name="src.tasks.report_tasks.cleanup_tmp_files",
     queue="reports",
 )
-def cleanup_tmp_files() -> dict:
+def cleanup_tmp_files() -> dict[str, Any]:
     """
     Elimina archivos temporales con más de 24 horas de antigüedad.
     Ejecutada periódicamente por Celery Beat.
@@ -182,13 +193,14 @@ def cleanup_tmp_files() -> dict:
     name="src.tasks.report_tasks.system_health_check",
     queue="default",
 )
-def system_health_check() -> dict:
+def system_health_check() -> dict[str, Any]:
     """
-    Ejecuta un health check completo del sistema y lo registra en el log.
+    Registra un health check periódico del worker en el log.
+    Actualmente es un stub que reporta Redis como OK; no consulta dependencias.
     Ejecutada periódicamente por Celery Beat cada 5 minutos.
 
     **Returns:**
-        Reporte de estado de todos los servicios.
+        Reporte de estado con el formato esperado por el scheduler.
     """
     report = {"redis": {"status": "ok"}}
     logger.info("health_check", report=report)
@@ -199,7 +211,7 @@ def system_health_check() -> dict:
     name="src.tasks.report_tasks.refresh_metrics",
     queue="default",
 )
-async def refresh_metrics() -> dict:
+def refresh_metrics() -> dict[str, Any]:
     """
     Actualiza los gauges de Prometheus con el estado actual de los jobs en DB.
     Ejecutada periódicamente por Celery Beat cada minuto.
@@ -207,7 +219,7 @@ async def refresh_metrics() -> dict:
     **Returns:**
         Diccionario confirmando la actualización.
     """
-    async with get_worker_db() as db:
-        await refresh_job_status_metrics(db)
+    for db in get_sync_worker_db():
+        refresh_job_status_metrics(db)
 
     return {"status": "metrics_refreshed"}

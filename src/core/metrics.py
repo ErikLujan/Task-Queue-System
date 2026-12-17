@@ -1,3 +1,5 @@
+"""Métricas Prometheus compartidas por API y workers."""
+
 from prometheus_client import Counter, Histogram, Gauge, CollectorRegistry
 
 REGISTRY = CollectorRegistry(auto_describe=True)

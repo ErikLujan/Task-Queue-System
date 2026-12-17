@@ -1,4 +1,7 @@
+"""Modelo de jobs y enums de estado y tipo de tarea."""
+
 import uuid
+from typing import Any
 
 from enum import Enum
 from sqlalchemy import String, Text, Integer
@@ -52,8 +55,8 @@ class Job(Base, TimestampMixin):
         String(20), nullable=False, default=JobStatus.PENDING, index=True
     )
     priority: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
-    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
-    result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 

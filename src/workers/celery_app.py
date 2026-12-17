@@ -1,7 +1,10 @@
+"""Configuración de Celery, rutas de tareas, beat schedule y signals."""
+
+from typing import Any
+
 from celery import Celery
 from celery.schedules import crontab
-from celery.app.routes import Router
-from kombu import Queue
+from kombu import Queue  # type: ignore[import-untyped]  # kombu lacks official stubs
 from celery.signals import task_prerun, task_postrun, task_failure
 from celery.utils.log import get_task_logger
 
@@ -73,7 +76,7 @@ celery_app = create_celery_app()
 celery_app.conf.beat_schedule = {
     "cleanup-tmp-files-daily": {
         "task": "src.tasks.report_tasks.cleanup_tmp_files",
-        "schedule": crontab(hour=3, minute=0),
+        "schedule": crontab(hour="3", minute="0"),
         "options": {"queue": "reports"},
     },
     "health-check-every-five-minutes": {
@@ -93,8 +96,8 @@ celery_app.conf.beat_schedule = {
 # ---------------------------------------------------------------------------
 
 
-@task_prerun.connect
-def on_task_start(task_id: str, task, *args, **kwargs) -> None:
+@task_prerun.connect  # type: ignore[untyped-decorator]  # Celery signal decorators lack stubs
+def on_task_start(task_id: str, task: Any, *args: Any, **kwargs: Any) -> None:
     """
     Se ejecuta justo antes de que una tarea comience a procesarse.
 
@@ -105,8 +108,10 @@ def on_task_start(task_id: str, task, *args, **kwargs) -> None:
     logger.info("task_started", task_id=task_id, task_name=task.name)
 
 
-@task_postrun.connect
-def on_task_complete(task_id: str, task, retval, state: str, *args, **kwargs) -> None:
+@task_postrun.connect  # type: ignore[untyped-decorator]  # Celery signal decorators lack stubs
+def on_task_complete(
+    task_id: str, task: Any, retval: Any, state: str, *args: Any, **kwargs: Any
+) -> None:
     """
     Se ejecuta después de que una tarea finaliza, sin importar el resultado.
 
@@ -119,9 +124,9 @@ def on_task_complete(task_id: str, task, retval, state: str, *args, **kwargs) ->
     logger.info("task_finished", task_id=task_id, task_name=task.name, state=state)
 
 
-@task_failure.connect
+@task_failure.connect  # type: ignore[untyped-decorator]  # Celery signal decorators lack stubs
 def on_task_failure(
-    task_id: str, exception: Exception, traceback, *args, **kwargs
+    task_id: str, exception: Exception, traceback: Any, *args: Any, **kwargs: Any
 ) -> None:
     """
     Se ejecuta cuando una tarea falla de forma definitiva (cuando agota sus reintentos).

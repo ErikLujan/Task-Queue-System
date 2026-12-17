@@ -1,3 +1,5 @@
+"""Registro de acciones de auditoría en la base de datos."""
+
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession

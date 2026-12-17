@@ -1,9 +1,20 @@
+"""Middleware que registra métricas HTTP de latencia y cantidad de requests."""
+
+import re
 import time
+from typing import Awaitable, Callable
+
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
+from starlette.responses import Response
 from src.core.metrics import HTTP_REQUESTS_TOTAL, HTTP_REQUEST_DURATION_SECONDS
 
 _EXCLUDED_PATHS = {"/metrics", "/health", "/docs", "/redoc", "/openapi.json"}
+
+_UUID_PATTERN = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+    re.IGNORECASE,
+)
 
 
 class MetricsMiddleware(BaseHTTPMiddleware):
@@ -12,7 +23,9 @@ class MetricsMiddleware(BaseHTTPMiddleware):
     Excluye endpoints de infraestructura para no contaminar los datos.
     """
 
-    async def dispatch(self, request: Request, call_next):
+    async def dispatch(
+        self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
         """
         Intercepta cada request, mide su duración y registra las métricas.
 
@@ -61,10 +74,4 @@ def _normalize_path(path: str) -> str:
     **Returns:**
         Path con UUIDs reemplazados por {id}.
     """
-    import re
-
-    uuid_pattern = re.compile(
-        r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-        re.IGNORECASE,
-    )
-    return uuid_pattern.sub("{id}", path)
+    return _UUID_PATTERN.sub("{id}", path)

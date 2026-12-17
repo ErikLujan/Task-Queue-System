@@ -1,8 +1,7 @@
 import pytest
 
-from src.core.security import sanitize_string, secure_filename, validate_file
+from src.core.security import sanitize_string, secure_filename
 from src.core.exceptions import SecurityError, ValidationError
-from pathlib import Path
 
 
 class TestSanitizeString:

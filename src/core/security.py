@@ -1,3 +1,5 @@
+"""Validaciones de seguridad para inputs, archivos y nombres de archivo."""
+
 import re
 import os
 import hashlib

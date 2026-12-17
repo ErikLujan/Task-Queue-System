@@ -1,4 +1,7 @@
+"""Schemas de respuesta para jobs."""
+
 import uuid
+from typing import Any
 
 from datetime import datetime
 from pydantic import BaseModel
@@ -28,5 +31,5 @@ class JobDetailResponse(JobResponse):
     Schema extendido que incluye payload y resultado. Solo para uso interno/admin.
     """
 
-    payload: dict
-    result: dict | None
+    payload: dict[str, Any]
+    result: dict[str, Any] | None

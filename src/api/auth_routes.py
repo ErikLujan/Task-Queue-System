@@ -1,3 +1,5 @@
+"""Endpoints HTTP de registro, login, logout, refresh y datos del usuario."""
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -27,6 +29,36 @@ from src.models.user import User
 logger = get_logger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 _bearer = HTTPBearer()
+
+
+async def _audit_auth(
+    request: Request,
+    db: AsyncSession,
+    action: str,
+    *,
+    resource_id: str | None = None,
+    user_id: str | None = None,
+) -> None:
+    """
+    Registra en auditoría una acción de autenticación con el contexto del request.
+
+    **Args:**
+        request: Request HTTP del que se obtienen IP y User-Agent.
+        db: Sesión activa de SQLAlchemy AsyncSession.
+        action: Acción a registrar ("register", "login", "logout").
+        resource_id: ID del recurso afectado, si aplica.
+        user_id: UUID del usuario que realizó la acción, si aplica.
+    """
+    client_host = request.client.host if request.client else "unknown"
+    await log_action(
+        db=db,
+        action=action,
+        resource="user",
+        resource_id=resource_id,
+        user_id=user_id,
+        ip_address=client_host,
+        user_agent=request.headers.get("user-agent"),
+    )
 
 
 @router.post(
@@ -59,15 +91,7 @@ async def register(
     try:
         user = await register_user(db, data)
 
-        client_host = request.client.host if request.client else "unknown"
-        await log_action(
-            db=db,
-            action="register",
-            resource="user",
-            resource_id=str(user.id),
-            ip_address=client_host,
-            user_agent=request.headers.get("user-agent"),
-        )
+        await _audit_auth(request, db, "register", resource_id=str(user.id))
 
         return UserResponse(
             id=str(user.id),
@@ -108,14 +132,7 @@ async def login(
     try:
         result = await login_user(db, data)
 
-        client_host = request.client.host if request.client else "unknown"
-        await log_action(
-            db=db,
-            action="login",
-            resource="user",
-            ip_address=client_host,
-            user_agent=request.headers.get("user-agent"),
-        )
+        await _audit_auth(request, db, "login")
 
         return result
     except SecurityError as exc:
@@ -149,14 +166,7 @@ async def logout(
     """
     logout_user(credentials.credentials, data.refresh_token)
 
-    client_host = request.client.host if request.client else "unknown"
-    await log_action(
-        db=db,
-        action="logout",
-        resource="user",
-        ip_address=client_host,
-        user_agent=request.headers.get("user-agent"),
-    )
+    await _audit_auth(request, db, "logout")
 
 
 @router.post(

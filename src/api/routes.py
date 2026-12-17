@@ -1,3 +1,7 @@
+"""Endpoints HTTP para encolar jobs y consultar su estado."""
+
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -60,6 +64,36 @@ async def _handle_enqueue(
         )
 
 
+async def _log_enqueue(
+    request: Request,
+    db: AsyncSession,
+    response: JobResponse,
+    current_user: User,
+    extra: dict[str, Any],
+) -> None:
+    """
+    Registra en auditoría el encolado de un job con el contexto del request.
+
+    **Args:**
+        request: Request HTTP del que se obtienen IP y User-Agent.
+        db: Sesión activa de SQLAlchemy AsyncSession.
+        response: Job creado, del que se toma el ID.
+        current_user: Usuario autenticado que solicitó el job.
+        extra: Datos adicionales del payload relevantes para la auditoría.
+    """
+    client_host = request.client.host if request.client else "unknown"
+    await log_action(
+        db=db,
+        action="enqueue_job",
+        resource="job",
+        resource_id=str(response.id),
+        user_id=str(current_user.id),
+        ip_address=client_host,
+        user_agent=request.headers.get("user-agent"),
+        extra=extra,
+    )
+
+
 @router.post(
     "/email",
     response_model=JobResponse,
@@ -89,16 +123,12 @@ async def enqueue_email(
     logger.info("email_job_requested", recipient=payload.recipient)
     response = await _handle_enqueue(db, JobType.EMAIL, payload)
 
-    client_host = request.client.host if request.client else "unknown"
-    await log_action(
-        db=db,
-        action="enqueue_job",
-        resource="job",
-        resource_id=str(response.id),
-        user_id=str(current_user.id),
-        ip_address=client_host,
-        user_agent=request.headers.get("user-agent"),
-        extra={"job_type": "email", "recipient": payload.recipient},
+    await _log_enqueue(
+        request,
+        db,
+        response,
+        current_user,
+        {"job_type": "email", "recipient": payload.recipient},
     )
 
     return response
@@ -133,16 +163,12 @@ async def enqueue_image(
     logger.info("image_job_requested", filename=payload.filename)
     response = await _handle_enqueue(db, JobType.IMAGE, payload)
 
-    client_host = request.client.host if request.client else "unknown"
-    await log_action(
-        db=db,
-        action="enqueue_job",
-        resource="job",
-        resource_id=str(response.id),
-        user_id=str(current_user.id),
-        ip_address=client_host,
-        user_agent=request.headers.get("user-agent"),
-        extra={"job_type": "image", "filename": payload.filename},
+    await _log_enqueue(
+        request,
+        db,
+        response,
+        current_user,
+        {"job_type": "image", "filename": payload.filename},
     )
 
     return response
@@ -177,16 +203,12 @@ async def enqueue_report(
     logger.info("report_job_requested", dataset_id=payload.dataset_id)
     response = await _handle_enqueue(db, JobType.REPORT, payload)
 
-    client_host = request.client.host if request.client else "unknown"
-    await log_action(
-        db=db,
-        action="enqueue_job",
-        resource="job",
-        resource_id=str(response.id),
-        user_id=str(current_user.id),
-        ip_address=client_host,
-        user_agent=request.headers.get("user-agent"),
-        extra={"job_type": "report", "dataset_id": payload.dataset_id},
+    await _log_enqueue(
+        request,
+        db,
+        response,
+        current_user,
+        {"job_type": "report", "dataset_id": payload.dataset_id},
     )
 
     return response

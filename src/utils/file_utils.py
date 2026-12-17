@@ -1,3 +1,5 @@
+"""Utilidades para directorios y paths de archivos temporales."""
+
 from pathlib import Path
 from src.core.config import settings
 from src.core.logging import get_logger

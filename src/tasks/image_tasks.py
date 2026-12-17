@@ -1,4 +1,11 @@
+"""Tarea de procesamiento de imágenes con operaciones encadenadas."""
+
+from __future__ import annotations
+
 from pathlib import Path
+from typing import Any, Callable
+
+from celery import Task
 
 from PIL import Image, UnidentifiedImageError
 
@@ -8,48 +15,33 @@ from src.core.exceptions import ValidationError
 from src.core.security import validate_file
 from src.core.metrics import JOBS_TOTAL
 from src.models.job import JobStatus
-from src.tasks.email_tasks import BaseTask, _update_job_state_async
+from src.tasks.email_tasks import BaseTask, _update_job_state
 from src.utils.file_utils import get_output_path
 from src.core.logging import get_logger
 
 logger = get_logger(__name__)
 
 _MAX_IMAGE_PIXELS = 50_000_000
-_OPERATION_HANDLERS: dict[str, callable] = {}
+_OPERATION_HANDLERS: dict[str, Callable[..., Any]] = {}
 
 
-def _register_operation(name: str):
-    """
-    Decorador interno para registrar handlers de operaciones de imagen.
-
-    **Args:**
-        name: Nombre de la operación a registrar.
-
-    **Returns:**
-        Decorador que registra la función en _OPERATION_HANDLERS.
-    """
-
-    def decorator(fn):
-        _OPERATION_HANDLERS[name] = fn
-        return fn
-
-    return decorator
-
-
-@_register_operation("grayscale")
-def _apply_grayscale(img: Image.Image, **_) -> Image.Image:
+def _apply_grayscale(img: Image.Image, **_: Any) -> Image.Image:
     """Convierte la imagen a escala de grises."""
     return img.convert("L")
 
 
-@_register_operation("flip")
-def _apply_flip(img: Image.Image, **_) -> Image.Image:
+_OPERATION_HANDLERS["grayscale"] = _apply_grayscale
+
+
+def _apply_flip(img: Image.Image, **_: Any) -> Image.Image:
     """Voltea la imagen horizontalmente."""
-    return img.transpose(Image.FLIP_LEFT_RIGHT)
+    return img.transpose(Image.FLIP_LEFT_RIGHT)  # type: ignore[attr-defined]
 
 
-@_register_operation("rotate")
-def _apply_rotate(img: Image.Image, degrees: int = 90, **_) -> Image.Image:
+_OPERATION_HANDLERS["flip"] = _apply_flip
+
+
+def _apply_rotate(img: Image.Image, degrees: int = 90, **_: Any) -> Image.Image:
     """
     Rota la imagen el número de grados indicado.
 
@@ -65,9 +57,11 @@ def _apply_rotate(img: Image.Image, degrees: int = 90, **_) -> Image.Image:
     return img.rotate(degrees, expand=True)
 
 
-@_register_operation("resize")
+_OPERATION_HANDLERS["rotate"] = _apply_rotate
+
+
 def _apply_resize(
-    img: Image.Image, width: int = 800, height: int = 600, **_
+    img: Image.Image, width: int = 800, height: int = 600, **_: Any
 ) -> Image.Image:
     """
     Redimensiona la imagen al tamaño indicado.
@@ -85,13 +79,18 @@ def _apply_resize(
     """
     if not (1 <= width <= 4000) or not (1 <= height <= 4000):
         raise ValidationError("Dimensiones fuera del rango permitido (1–4000px).")
-    return img.resize((width, height), Image.LANCZOS)
+    return img.resize((width, height), Image.LANCZOS)  # type: ignore[attr-defined]
 
 
-@_register_operation("compress")
-def _apply_compress(img: Image.Image, **_) -> Image.Image:
+_OPERATION_HANDLERS["resize"] = _apply_resize
+
+
+def _apply_compress(img: Image.Image, **_: Any) -> Image.Image:
     """Devuelve la imagen sin modificación — la compresión se aplica al guardar."""
     return img
+
+
+_OPERATION_HANDLERS["compress"] = _apply_compress
 
 
 @celery_app.task(
@@ -100,9 +99,11 @@ def _apply_compress(img: Image.Image, **_) -> Image.Image:
     queue="images",
     name="src.tasks.image_tasks.process_image",
 )
-async def process_image(self, job_id: str, payload: dict) -> dict:
+def process_image(
+    self: Task[Any, Any], /, job_id: str, payload: dict[str, Any]
+) -> dict[str, Any]:
     """
-    Aplica una secuencia de operaciones sobre una imagen de forma asíncrona.
+    Aplica una secuencia de operaciones sobre una imagen de forma síncrona.
     Actualiza el estado del job en DB en cada etapa del procesamiento.
 
     **Args:**
@@ -119,7 +120,7 @@ async def process_image(self, job_id: str, payload: dict) -> dict:
     """
     webhook_url = payload.get("webhook_url")
     JOBS_TOTAL.labels(job_type="image").inc()
-    await _update_job_state_async(job_id, JobStatus.RUNNING, job_type="image")
+    _update_job_state(job_id, JobStatus.RUNNING, job_type="image")
 
     try:
         source_path = Path(settings.tmp_upload_dir) / payload["filename"]
@@ -139,14 +140,14 @@ async def process_image(self, job_id: str, payload: dict) -> dict:
         output_format = payload.get("output_format", "jpeg")
         output_path = get_output_path(f"{job_id}.{output_format}")
 
-        save_kwargs = {"optimize": True}
+        save_kwargs: dict[str, Any] = {"optimize": True}
         if output_format == "jpeg":
             save_kwargs["quality"] = 85
 
         processed.save(output_path, format=output_format.upper(), **save_kwargs)
 
         result = {"job_id": job_id, "output_path": str(output_path)}
-        await _update_job_state_async(
+        _update_job_state(
             job_id,
             JobStatus.SUCCESS,
             result=result,

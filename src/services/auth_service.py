@@ -1,3 +1,5 @@
+"""Lógica de negocio de registro, login, refresh y logout."""
+
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 

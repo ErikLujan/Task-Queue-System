@@ -1,3 +1,5 @@
+"""Modelo de usuarios y roles del sistema."""
+
 import uuid
 from enum import Enum
 from sqlalchemy import String, Boolean

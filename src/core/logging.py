@@ -1,4 +1,8 @@
+"""Configuración de logging estructurado con structlog."""
+
 import logging
+from typing import Any, Callable, cast
+
 import structlog
 from src.core.config import settings
 
@@ -8,7 +12,7 @@ def setup_logging() -> None:
     Configura structlog con procesadores adecuados según el entorno.
     En desarrollo usa salida legible; en producción usa JSON estructurado.
     """
-    shared_processors = [
+    shared_processors: list[Callable[..., Any]] = [
         structlog.contextvars.merge_contextvars,
         structlog.stdlib.add_logger_name,
         structlog.stdlib.add_log_level,
@@ -16,6 +20,7 @@ def setup_logging() -> None:
         structlog.processors.StackInfoRenderer(),
     ]
 
+    renderer: structlog.dev.ConsoleRenderer | structlog.processors.JSONRenderer
     if settings.environment == "development":
         renderer = structlog.dev.ConsoleRenderer()
     else:
@@ -48,10 +53,10 @@ def get_logger(name: str) -> structlog.stdlib.BoundLogger:
     """
     Retorna un logger con nombre de módulo para trazabilidad.
 
-    **Args**:
+    **Args:**
         name: Nombre del módulo, usualmente __name__.
 
-    **Returns**:
+    **Returns:**
         Logger configurado listo para usar.
     """
-    return structlog.get_logger(name)
+    return cast(structlog.stdlib.BoundLogger, structlog.get_logger(name))

@@ -1,3 +1,8 @@
+"""Schemas de los payloads de tareas, con sanitización y validación."""
+
+import json
+import re
+
 from pydantic import (
     BaseModel,
     EmailStr,
@@ -5,9 +10,8 @@ from pydantic import (
     AnyHttpUrl,
     field_validator,
     model_validator,
-    model_serializer,
 )
-from typing import Optional
+from typing import Any, Optional
 from src.core.security import sanitize_string
 
 
@@ -23,22 +27,35 @@ class BasePayload(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def sanitize_string_fields(cls, values: dict) -> dict:
+    def sanitize_string_fields(cls, values: Any) -> Any:
         """
         Sanitiza todos los campos string antes de la validación de tipos.
 
         **Raises:**
             SecurityError: Si algún campo contiene patrones maliciosos.
         """
+        # Pydantic v2 puede pasar bytes o string (body crudo) antes de parsear JSON
+        if isinstance(values, (bytes, str)):
+            try:
+                values = json.loads(values)
+            except (json.JSONDecodeError, TypeError):
+                return values  # Dejar que Pydantic maneje el error
+
+        if not isinstance(values, dict):
+            return values
+
         return {
             k: sanitize_string(v, field_name=k) if isinstance(v, str) else v
             for k, v in values.items()
         }
 
-    def model_dump(self, **kwargs) -> dict:
+    def model_dump(self, **kwargs: Any) -> dict[str, Any]:
         """
         Sobreescribe model_dump para convertir AnyHttpUrl a string plano
         antes de serializar — necesario para guardar en JSONB de PostgreSQL.
+
+        **Args:**
+            **kwargs: Opciones de serialización pasadas a Pydantic.
 
         **Returns:**
             Diccionario con todos los valores serializables a JSON.
@@ -100,11 +117,11 @@ class ReportTaskPayload(BasePayload):
 
     report_type: str = Field(pattern="^(csv|pdf|excel)$")
     dataset_id: str = Field(min_length=1, max_length=100)
-    filters: dict = Field(default_factory=dict, max_length=10)
+    filters: dict[str, Any] = Field(default_factory=dict, max_length=10)
 
     @field_validator("filters")
     @classmethod
-    def validate_filters(cls, filters: dict) -> dict:
+    def validate_filters(cls, filters: dict[str, Any]) -> dict[str, Any]:
         """
         Valida que los filtros no contengan claves o valores sospechosos.
 
@@ -117,7 +134,7 @@ class ReportTaskPayload(BasePayload):
         **Raises:**
             ValueError: Si alguna clave o valor contiene caracteres no permitidos.
         """
-        allowed_key_pattern = __import__("re").compile(r"^[a-zA-Z0-9_]{1,50}$")
+        allowed_key_pattern = re.compile(r"^[a-zA-Z0-9_]{1,50}$")
         for key, value in filters.items():
             if not allowed_key_pattern.match(key):
                 raise ValueError(f"Clave de filtro inválida: '{key}'")

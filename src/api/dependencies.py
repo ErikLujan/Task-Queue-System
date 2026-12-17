@@ -1,3 +1,5 @@
+"""Dependencias compartidas por los routers de la API."""
+
 from fastapi import Header, HTTPException, Request, status
 from src.core.config import settings
 

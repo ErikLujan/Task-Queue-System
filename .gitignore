@@ -41,6 +41,7 @@ requirements.txt
 # Reportes generados
 repomix-output.xml
 MIGRATION_BATCH*.md
+handoff.md
 
 # Opencode
 .opencode/
@@ -49,3 +50,5 @@ opencode.json
 # Documentos de agente
 AGENTS.md
 FINAL_REPORT.md
+
+celerybeat-schedule*

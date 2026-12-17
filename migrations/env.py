@@ -4,9 +4,9 @@ from alembic import context
 
 from src.core.config import settings
 from src.models.base import Base
-from src.models.job import Job
-from src.models.user import User
-from src.models.audit_log import AuditLog
+from src.models.job import Job  # noqa: F401  # imported for Alembic metadata registration
+from src.models.user import User  # noqa: F401  # imported for Alembic metadata registration
+from src.models.audit_log import AuditLog  # noqa: F401  # imported for Alembic metadata registration
 
 config = context.config
 
